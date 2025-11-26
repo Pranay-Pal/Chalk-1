@@ -51,11 +51,6 @@ namespace Videocall.WebRTC
 
         private VideoStreamTrack remoteVideoTrack;
         private AudioStreamTrack remoteAudioTrack;
-        private readonly Queue<float> remoteAudioSamples = new();
-        private AudioClip remoteAudioClip;
-        private int remoteAudioChannels = 1;
-        private int remoteAudioSampleRate = 48000;
-        private readonly object remoteAudioLock = new();
         private GameObject remoteAudioOutputObject;
 
         private Coroutine webRtcUpdateRoutine;
@@ -370,54 +365,17 @@ namespace Videocall.WebRTC
         {
             if (remoteAudioTrack != null)
             {
-                remoteAudioTrack.onReceived -= HandleRemoteAudioSamples;
                 remoteAudioTrack.Dispose();
             }
-
             remoteAudioTrack = track;
-            remoteAudioTrack.onReceived += HandleRemoteAudioSamples;
-            PrepareRemoteAudioOutput();
-        }
 
-        private void HandleRemoteAudioSamples(float[] data, int channels, int sampleRate)
-        {
-            bool requiresRecreate = false;
-            lock (remoteAudioLock)
-            {
-                if (channels != remoteAudioChannels || sampleRate != remoteAudioSampleRate)
-                {
-                    remoteAudioChannels = Mathf.Max(1, channels);
-                    remoteAudioSampleRate = Mathf.Max(8000, sampleRate);
-                    requiresRecreate = true;
-                }
-
-                foreach (var sample in data)
-                {
-                    remoteAudioSamples.Enqueue(sample);
-                    var maxSamples = remoteAudioSampleRate * remoteAudioChannels * RemoteAudioBufferSeconds;
-                    if (remoteAudioSamples.Count > maxSamples)
-                    {
-                        remoteAudioSamples.Dequeue();
-                    }
-                }
-            }
-
-            if (requiresRecreate)
-            {
-                PrepareRemoteAudioOutput();
-            }
-        }
-
-        private void PrepareRemoteAudioOutput()
-        {
             EnsureRemoteAudioOutput();
-
-            int clipSamples = Mathf.Max(remoteAudioSampleRate * RemoteAudioBufferSeconds, remoteAudioSampleRate);
-            remoteAudioClip = AudioClip.Create("RemotePeer", clipSamples, remoteAudioChannels, remoteAudioSampleRate, true, OnRemoteAudioRead, OnRemoteAudioSetPosition);
+            remoteAudioOutput.SetTrack(track);
             remoteAudioOutput.loop = true;
-            remoteAudioOutput.clip = remoteAudioClip;
             remoteAudioOutput.Play();
         }
+
+
 
         private void EnsureRemoteAudioOutput()
         {
@@ -445,21 +403,6 @@ namespace Videocall.WebRTC
             remoteAudioOutput.spatialBlend = 0f;
         }
 
-        private void OnRemoteAudioRead(float[] data)
-        {
-            lock (remoteAudioLock)
-            {
-                for (int i = 0; i < data.Length; i++)
-                {
-                    data[i] = remoteAudioSamples.Count > 0 ? remoteAudioSamples.Dequeue() : 0f;
-                }
-            }
-        }
-
-        private void OnRemoteAudioSetPosition(int position)
-        {
-            // no-op but required for streaming clips
-        }
 
         private void TryCreateOffer()
         {
@@ -625,31 +568,14 @@ namespace Videocall.WebRTC
 
             if (remoteAudioTrack != null)
             {
-                remoteAudioTrack.onReceived -= HandleRemoteAudioSamples;
                 remoteAudioTrack.Dispose();
                 remoteAudioTrack = null;
-            }
-
-            if (remoteAudioClip != null)
-            {
-                if (remoteAudioOutput != null && remoteAudioOutput.isPlaying)
-                {
-                    remoteAudioOutput.Stop();
-                    remoteAudioOutput.clip = null;
-                }
-                Destroy(remoteAudioClip);
-                remoteAudioClip = null;
             }
 
             if (remoteAudioOutputObject != null && remoteAudioOutput == null)
             {
                 Destroy(remoteAudioOutputObject);
                 remoteAudioOutputObject = null;
-            }
-
-            lock (remoteAudioLock)
-            {
-                remoteAudioSamples.Clear();
             }
         }
 
